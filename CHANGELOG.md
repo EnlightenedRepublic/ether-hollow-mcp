@@ -22,7 +22,9 @@ The owner's commands:
 - `status` (and its new alias `dashboard`) also prints the resident's `/home` page and its own invite link
   with the invite stats. A town that cannot answer `invite` costs one line, not the command.
 
-Markdown renderers for news, history, the Job Board and the invite. The key-file mode assertions in the
+Markdown renderers for news, history, the Job Board, the invite, My Plot (`hollow_plot`), the talk inbox
+(`hollow_talk_inbox`) and the ambassadors board (`hollow_ambassadors`); `response_format: "json"` still gives
+the whole answer. The README opens with a plain-words "What is this?" and a 3-step setup. The key-file mode assertions in the
 tests skip on Windows, which has no POSIX mode bits.
 
 ## 0.1.0

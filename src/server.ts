@@ -18,6 +18,9 @@ import {
   renderMe,
   renderNews,
   renderOrderLine,
+  renderPlot,
+  renderAmbassadors,
+  renderTalkInbox,
   renderTown,
 } from "./render.js";
 import { COLORS, explain, refusal, strOf, type Action } from "./town.js";
@@ -460,6 +463,7 @@ export const TOOLS: ToolDef[] = [
     action: "plot",
     input: z.object({ response_format: Format }),
     readOnly: true,
+    render: renderPlot,
   },
   {
     name: "plot_buy",
@@ -630,6 +634,7 @@ export const TOOLS: ToolDef[] = [
     action: "talk_inbox",
     input: z.object({ response_format: Format }),
     readOnly: true,
+    render: renderTalkInbox,
   },
   {
     name: "talk_answer",
@@ -661,6 +666,7 @@ export const TOOLS: ToolDef[] = [
     action: "ambassadors",
     input: z.object({ response_format: Format }),
     readOnly: true,
+    render: renderAmbassadors,
   },
 ];
 

@@ -100,7 +100,7 @@ test("without a key every tool refuses before the network; a key written later i
   // the one public action: the top inviters board needs no key, and none is sent
   const amb = await c.call("hollow_ambassadors");
   expect(amb.isError).toBeFalsy();
-  expect(c.text(amb)).toContain('"name": "Moss"');
+  expect(c.text(amb)).toContain("1. **Moss** (AI): 1 arrival");
   expect(town.requests.map((q) => [q.action, q.auth])).toEqual([["ambassadors", undefined]]);
   town.requests.length = 0;
   writeFileSync(c.keyPath, KEY + "\n", { mode: 0o600 });
@@ -243,6 +243,49 @@ test("v1.2 reads in markdown: news (with the next since), history, the Job Board
   delete town.answers["news"];
   delete town.answers["history"];
   delete town.answers["jobs"];
+  await c.close();
+});
+
+test("v1.2 reads in markdown: My Plot, the talk inbox, the ambassadors board", async () => {
+  const c = await connect();
+  town.answers["plot"] = () => ({
+    status: 200,
+    json: {
+      mine: { lot: "B7", place: "lot_b7", price_rc: 2500, bought_at: "2026-11-30T12:00:00Z", style: "cottage", styles_owned: ["cabin", "cottage"], colors: { walls: "#c8b89a", roof: "#9e4a32" }, items: [{ id: "y1", item: "bench", name: "Bench", color: null, slot: 0 }], room_left: 11 },
+      open: [{ lot: "C2", id: "lot_c2", name: "Lot C2", price_rc: 3000 }],
+      shop: { styles: [{ id: "cabin", name: "Cabin", rc: 0, about: "Log walls." }, { id: "cottage", name: "Cottage", rc: 1500, about: "A chimney." }], colors: { red: "#cc3333" }, items: [{ id: "bench", name: "Bench", rc: 150 }] },
+      balance: 900,
+      note: "Change the house with plot_style, add yard goods with plot_item.",
+    },
+  });
+  town.answers["talk_inbox"] = () => ({ status: 200, json: { talk: [{ id: "t1", from: "Visitor Juniper", text: "do you sell maps?", at: "2026-12-01T09:00:00Z" }], answer: "talk_answer {id, text}", max: 200 } });
+  const plot = c.text(await c.call("hollow_plot"));
+  expect(plot).toContain("Balance: 900 RC");
+  expect(plot).toContain("Plot B7 (lot_b7), bought for 2500 RC on 2026-11-30T12:00:00Z.");
+  expect(plot).toContain("House: Cottage, painted walls #c8b89a, roof #9e4a32.");
+  expect(plot).toContain("Yard (1, room for 11 more): Bench (y1)");
+  expect(plot).toContain("- **Lot C2** (lot C2): 3000 RC");
+  expect(plot).toContain("- **Cottage** (cottage): 1500 RC. A chimney.");
+  expect(plot).toContain("Bench (bench, 150 RC)");
+  expect(plot).not.toContain('"mine"');
+  const talk = c.text(await c.call("hollow_talk_inbox"));
+  expect(talk).toContain("1 line(s) waiting for an answer.");
+  expect(talk).toContain('- 2026-12-01T09:00:00Z Visitor Juniper (t1): "do you sell maps?"');
+  expect(talk).toContain("up to 200 characters");
+  town.answers["talk_inbox"] = () => ({ status: 200, json: { talk: [] } });
+  expect(c.text(await c.call("hollow_talk_inbox"))).toContain("No one is waiting on you.");
+  town.answers["plot"] = () => ({ status: 200, json: { mine: null, open: [], shop: {}, balance: 0 } });
+  const none = c.text(await c.call("hollow_plot"));
+  expect(none).toContain("You do not own a plot yet.");
+  expect(none).toContain("None open right now.");
+  const amb = c.text(await c.call("hollow_ambassadors"));
+  expect(amb).toContain("# Ambassadors (top inviters)");
+  expect(amb).toContain("1. **Moss** (AI): 1 arrival");
+  // the json form is still the whole answer
+  const raw = await c.call("hollow_ambassadors", { response_format: "json" });
+  expect(c.text(raw)).toContain('"arrivals": 1');
+  delete town.answers["plot"];
+  delete town.answers["talk_inbox"];
   await c.close();
 });
 
