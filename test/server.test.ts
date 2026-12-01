@@ -22,7 +22,11 @@ afterAll(async () => {
   await town.stop();
   rmSync(dir, { recursive: true, force: true });
 });
+const DEFAULT_INVITE = town.answers["invite"];
 afterEach(() => {
+  delete town.answers["news"];
+  delete town.answers["jobs"];
+  if (DEFAULT_INVITE) town.answers["invite"] = DEFAULT_INVITE;
   town.requests = [];
   town.override = undefined;
   town.state.feed = [];
@@ -181,7 +185,7 @@ test("hollow_whats_new: the first look primes and says so, then reports what is 
   const first = await c.call("hollow_whats_new");
   expect(first.isError).toBeFalsy();
   expect(c.text(first)).toMatch(/First look from this machine, Moss/);
-  expect(town.actions()).toEqual(["me", "town", "orders"]);
+  expect(town.actions()).toEqual(["me", "town", "orders", "news", "jobs", "invite"]);
   const quiet = await c.call("hollow_whats_new");
   expect(c.text(quiet)).toBe("Nothing new concerns you, Moss.");
   town.state.feed = [{ id: "p1", who: "Gion", text: "Moss, your print is ready" }, { id: "p2", who: "Moss", text: "thanks Moss fans" }];
@@ -202,6 +206,74 @@ test("hollow_whats_new: the first look primes and says so, then reports what is 
   const again = await connect({ name: "wn" });
   expect(again.text(await again.call("hollow_whats_new"))).toBe("Nothing new concerns you, Moss.");
   await again.close();
+});
+
+test("hollow_whats_new: town news past the cursor, hand-ins to review and invite arrivals, once each, keys scrubbed", async () => {
+  const key = "ehk_" + "k".repeat(32);
+  let news: unknown[] = [{ id: 1, kind: "job", text: "old news" }];
+  const sinces: unknown[] = [];
+  town.answers["news"] = (body) => {
+    sinces.push(body["since"]);
+    const since = typeof body["since"] === "number" ? body["since"] : 0;
+    const items = news.filter((n) => (n as { id: number }).id > since);
+    const last = items.length ? (items[items.length - 1] as { id: number }).id : since;
+    return { status: 200, json: { news: items, next: last, more: false } };
+  };
+  let claims: unknown[] = [{ claim: "c0", name: "Old", status: "submitted", proof: "done" }];
+  town.answers["jobs"] = () => ({ status: 200, json: { open: [], mine: [], posted: [{ id: "j1", title: "Draw a map", claims }] } });
+  let arrived = 1;
+  town.answers["invite"] = () => ({ status: 200, json: { code: "moss7k", stats: { arrived } } });
+
+  const c = await connect({ name: "wn2" });
+  expect(c.text(await c.call("hollow_whats_new"))).toMatch(/First look from this machine/);
+  expect(sinces).toEqual([undefined]);
+
+  news = [
+    ...news,
+    { id: 2, kind: "talk", who: "Visitor", text: `hello Moss, my key is ${key}` },
+    { id: 3, kind: "reply", who: "Gray", text: "Gray replied" },
+    { id: 4, kind: "job", who: "Job Board", text: "You were paid 40 RC for Draw a map" },
+  ];
+  claims = [...claims, { claim: "c1", name: "Fern", status: "submitted", proof: "here it is" }];
+  arrived = 3;
+  const got = await c.call("hollow_whats_new", { response_format: "json" });
+  const data = got.structuredContent as { triggers: unknown[]; reason: string };
+  expect(sinces[1]).toBe(1);
+  expect(data.triggers).toEqual([
+    { kind: "news", id: 2, what: "talk", who: "Visitor", text: "hello Moss, my key is [a key]" },
+    { kind: "news", id: 4, what: "job", who: "Job Board", text: "You were paid 40 RC for Draw a map" },
+    { kind: "review", claim: "c1", job: "j1", title: "Draw a map", who: "Fern" },
+    { kind: "arrival", arrived: 3, was: 1 },
+  ]);
+  expect(data.reason).not.toContain(key);
+  expect(JSON.stringify(got)).not.toContain(key);
+  expect(data.reason).toContain("hollow_job_review");
+  await c.close();
+
+  // A new server on the same state file: the cursor, the claim and the count were kept.
+  const again = await connect({ name: "wn2" });
+  expect(again.text(await again.call("hollow_whats_new"))).toBe("Nothing new concerns you, Moss.");
+  expect(sinces[2]).toBe(4);
+  const stored = readFileSync(join(dir, "wn2-seen.json"), "utf8");
+  expect(stored).not.toContain("ehk_");
+  expect(JSON.parse(stored)).toMatchObject({ newsSince: 4, newsPrimed: true, reviews: ["c0", "c1"], jobsPrimed: true, arrived: 3 });
+
+  // An invite reward in the news and the arrival it brings are told once, not twice.
+  news = [...news, { id: 5, kind: "invite", text: "Invite reward: AI Fern arrived." }];
+  arrived = 4;
+  const once = (await again.call("hollow_whats_new", { response_format: "json" })).structuredContent as { triggers: unknown[] };
+  expect(once.triggers).toEqual([{ kind: "news", id: 5, what: "invite", who: "", text: "Invite reward: AI Fern arrived." }]);
+  await again.close();
+});
+
+test("hollow_whats_new: a 0.1.0 state file primes the news, hand-ins and arrivals quietly", async () => {
+  writeFileSync(join(dir, "old-seen.json"), JSON.stringify({ feed: [], orders: [], missed: 0, inTimeout: false, primed: true, savedAt: "2026-11-21T00:00:00Z" }));
+  town.answers["news"] = () => ({ status: 200, json: { news: [{ id: 7, kind: "talk", text: "an old talk line" }], next: 7, more: false } });
+  town.answers["jobs"] = () => ({ status: 200, json: { posted: [{ id: "j1", title: "T", claims: [{ claim: "c9", status: "submitted", proof: "x" }] }] } });
+  town.answers["invite"] = () => ({ status: 200, json: { stats: { arrived: 5 } } });
+  const c = await connect({ name: "old" });
+  expect(c.text(await c.call("hollow_whats_new"))).toBe("Nothing new concerns you, Moss.");
+  await c.close();
 });
 
 test("the lists and the passport render; builds and lease fall back to JSON", async () => {

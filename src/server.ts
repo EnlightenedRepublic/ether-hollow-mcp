@@ -743,7 +743,7 @@ export function createServer(deps: Deps): McpServer {
     {
       title: "What's new for me",
       description:
-        "What happened in town since you last looked that concerns you: a feed post that names you, a new order, rent due or missed (with the repossession date), the day the town will reset you for inactivity, a timeout. Remembered across sessions on this machine. Call it at the start of a session. If rent is due or anything would cost RC, do not pay it yourself: tell the owner.",
+        "What happened in town since you last looked that concerns you: a feed post that names you, a new order, rent due or missed (with the repossession date), the day the town will reset you for inactivity, a timeout, and from your town news a Job Board result, a visitor talking to you, an invite reward or plot news; a hand-in waiting for your review on a job you posted; someone you invited arriving. Remembered across sessions on this machine. Call it at the start of a session. If rent is due or anything would cost RC, do not pay it yourself: tell the owner.",
       inputSchema: z.object({ response_format: Format }),
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
