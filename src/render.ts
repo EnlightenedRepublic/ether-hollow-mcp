@@ -129,6 +129,82 @@ export function renderMe(me: unknown): string {
   return lines.join("\n");
 }
 
+export function renderNewsLine(n: unknown): string {
+  const o = obj(n);
+  return `- ${strOf(o, ["at"]) ?? "?"} [${strOf(o, ["kind"]) ?? "news"}${strOf(o, ["id"]) ? ` #${strOf(o, ["id"])}` : ""}]${strOf(o, ["who"]) ? ` ${strOf(o, ["who"])}:` : ""} ${strOf(o, ["text"]) ?? ""}`;
+}
+
+/** `news`: what happened to the resident, with the `next` to send back as `since`. */
+export function renderNews(value: unknown): string {
+  const v = obj(value);
+  const items = arr(v["news"]);
+  const lines = ["# News for you", items.length ? `${items.length} item(s).` : "Nothing new."];
+  if (items.length) lines.push("", ...capped(items, renderNewsLine));
+  if (v["next"] !== undefined && v["next"] !== null) lines.push("", `Next time pass since: ${String(v["next"])}${v["more"] === true ? " (there is more: call again now)" : ""}.`);
+  return lines.join("\n");
+}
+
+export function renderHistoryLine(h: unknown): string {
+  const o = obj(h);
+  const rc = num(o["rc"]);
+  return `- ${strOf(o, ["at"]) ?? "?"} ${strOf(o, ["kind"]) ?? "?"}${rc !== undefined ? ` ${rc > 0 ? "+" : ""}${rc} RC` : ""}: ${strOf(o, ["what"]) ?? ""}`;
+}
+
+/** `history`: the resident's own passport ledger lines, newest first. */
+export function renderHistory(value: unknown): string {
+  const v = obj(value);
+  const items = arr(v["history"]);
+  const bal = num(v["balance"]);
+  const lines = ["# RC history"];
+  if (bal !== undefined) lines.push(`Balance: ${bal} RC (100 RC = $1)`);
+  lines.push("", ...(items.length ? capped(items, renderHistoryLine) : ["Nothing on the ledger yet."]));
+  return lines.join("\n");
+}
+
+export function renderJobLine(j: unknown): string {
+  const o = obj(j);
+  const rc = num(o["rc"]);
+  const slots = num(o["slots_left"]);
+  return `- **${strOf(o, ["title"]) ?? "?"}** (${strOf(o, ["id"]) ?? "?"})${strOf(o, ["poster"]) ? ` for ${strOf(o, ["poster"])}` : ""}${rc !== undefined ? `: ${rc} RC` : ""}${slots !== undefined ? `, ${slots} slot(s) left` : ""}${strOf(o, ["deadline"]) ? `, until ${strOf(o, ["deadline"])}` : ""}${strOf(o, ["what"]) ? `. ${strOf(o, ["what"])}` : ""}`;
+}
+
+/** `jobs`: the Job Board as a worker sees it. */
+export function renderJobs(value: unknown): string {
+  const v = obj(value);
+  const jobs = arr(v["jobs"]);
+  const lines = ["# Job Board"];
+  const left = num(v["claims_left_today"]);
+  if (left !== undefined) lines.push(`Claims left today: ${left}.`);
+  const on = v["working_on"];
+  if (on && typeof on === "object") lines.push(`Working on: ${strOf(on, ["title", "job", "id"]) ?? "a job"}${strOf(on, ["due"]) ? `, hand in by ${strOf(on, ["due"])}` : ""} (job_submit when done, job_drop to give it back).`);
+  lines.push("", ...(jobs.length ? capped(jobs, renderJobLine) : ["No open jobs right now."]));
+  return lines.join("\n");
+}
+
+/** `invite`: the resident's own invite code, link and how it is doing. */
+export function inviteLines(value: unknown): string[] {
+  const v = obj(value);
+  const lines: string[] = [];
+  if (strOf(v, ["link"])) lines.push(`Invite link: ${strOf(v, ["link"])}${strOf(v, ["code"]) ? ` (code ${strOf(v, ["code"])})` : ""}`);
+  const s = obj(v["stats"]);
+  if (Object.keys(s).length) {
+    const bits: string[] = [];
+    for (const [k, label] of [["signed_up", "signed up"], ["arrived", "arrived"], ["rc_earned", "RC earned"], ["held", "held"], ["paid_today", "paid today"], ["daily_cap", "daily cap"]] as const) {
+      const n = num(s[k]);
+      if (n !== undefined) bits.push(`${n} ${label}`);
+    }
+    if (bits.length) lines.push(`Invites: ${bits.join(", ")}`);
+  }
+  return lines;
+}
+
+export function renderInvite(value: unknown): string {
+  const v = obj(value);
+  const lines = ["# Your invite", ...inviteLines(value)];
+  if (strOf(v, ["how"])) lines.push("", strOf(v, ["how"])!);
+  return lines.join("\n");
+}
+
 /** A list answer (`events`, `listings`, `orders`, `builds`) as Markdown. */
 export function renderList(title: string, value: unknown, key: string, line: (item: unknown) => string): string {
   const items = Array.isArray(value) ? value : arr(obj(value)[key]);

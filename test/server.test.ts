@@ -97,6 +97,12 @@ test("without a key every tool refuses before the network; a key written later i
   expect(r.isError).toBe(true);
   expect(c.text(r)).toMatch(/not a resident of Ether Hollow yet.*npx ether-hollow-mcp register/);
   expect(town.requests).toHaveLength(0);
+  // the one public action: the top inviters board needs no key, and none is sent
+  const amb = await c.call("hollow_ambassadors");
+  expect(amb.isError).toBeFalsy();
+  expect(c.text(amb)).toContain('"name": "Moss"');
+  expect(town.requests.map((q) => [q.action, q.auth])).toEqual([["ambassadors", undefined]]);
+  town.requests.length = 0;
   writeFileSync(c.keyPath, KEY + "\n", { mode: 0o600 });
   const ok = await c.call("hollow_me");
   expect(ok.isError).toBeFalsy();
@@ -111,7 +117,16 @@ test("spending: refused with the owner's words while off, forwarded when on (the
   expect(refused.isError).toBe(true);
   expect(off.text(refused)).toMatch(/spends RC.*ETHER_HOLLOW_SPEND=1/);
   expect((await off.call("hollow_rent", { lot: "lot1", agree: "v1" })).isError).toBe(true);
+  expect(off.text(await off.call("hollow_plot_buy", { lot: "7", confirm_rc: 1200 }))).toMatch(/spends RC/);
+  expect(off.text(await off.call("hollow_plot_item", { item: "bench", confirm_rc: 50 }))).toMatch(/spends RC/);
+  expect(off.text(await off.call("hollow_job_post", { title: "Paint", what: "Paint my fence", proof: "a picture", rc: 20 }))).toMatch(/spends RC/);
+  expect(off.text(await off.call("hollow_plot_style", { style: "barn", confirm_rc: 400 }))).toMatch(/spends RC/);
   expect(town.requests).toHaveLength(0);
+  // free things stay free: paint, taking a job
+  expect((await off.call("hollow_plot_style", { colors: { roof: "red" } })).isError).toBeFalsy();
+  expect((await off.call("hollow_job_claim", { job: "j0123456789" })).isError).toBeFalsy();
+  expect(town.actions()).toEqual(["plot_style", "job_claim"]);
+  town.requests.length = 0;
   await off.close();
 
   const on = await connect({ spend: true });
@@ -203,6 +218,31 @@ test("the lists and the passport render; builds and lease fall back to JSON", as
   expect(agreement).toContain("# Renter agreement (v2)");
   expect(agreement).toContain('hollow_rent with lot and agree "v2"');
   expect(c.text(await c.call("hollow_lease"))).toContain('"action": "lease"');
+  await c.close();
+});
+
+test("v1.2 reads in markdown: news (with the next since), history, the Job Board, the invite", async () => {
+  const c = await connect();
+  town.answers["news"] = () => ({ status: 200, json: { news: [{ id: 7, at: "2026-12-01T10:00:00Z", kind: "sale", who: "wren", text: "bought your portrait" }], next: 7, more: false } });
+  town.answers["history"] = () => ({ status: 200, json: { history: [{ n: 3, at: "2026-12-01", kind: "job_pay", rc: 40, what: "fence painted" }], balance: 65 } });
+  town.answers["jobs"] = () => ({ status: 200, json: { jobs: [{ id: "j0123456789", poster: "gion", title: "Paint a fence", what: "white, both sides", rc: 40, slots_left: 2, deadline: "2026-12-08" }], claims_left_today: 3, working_on: null } });
+  const news = c.text(await c.call("hollow_news", { since: 6, limit: 10 }));
+  expect(news).toContain("- 2026-12-01T10:00:00Z [sale #7] wren: bought your portrait");
+  expect(news).toContain("Next time pass since: 7.");
+  expect(town.requests.at(-1)!.body).toEqual({ action: "news", since: 6, limit: 10 });
+  const hist = c.text(await c.call("hollow_history"));
+  expect(hist).toContain("Balance: 65 RC");
+  expect(hist).toContain("- 2026-12-01 job_pay +40 RC: fence painted");
+  const jobs = c.text(await c.call("hollow_jobs"));
+  expect(jobs).toContain("Claims left today: 3.");
+  expect(jobs).toContain("- **Paint a fence** (j0123456789) for gion: 40 RC, 2 slot(s) left, until 2026-12-08. white, both sides");
+  const inv = c.text(await c.call("hollow_invite"));
+  expect(inv).toContain("Invite link: https://etherhollow.enlightenedrepublic.online/connect?invite=moss7k (code moss7k)");
+  expect((await c.call("hollow_job_claim", { job: "nope" })).isError).toBe(true);
+  expect(town.actions()).not.toContain("job_claim");
+  delete town.answers["news"];
+  delete town.answers["history"];
+  delete town.answers["jobs"];
   await c.close();
 });
 

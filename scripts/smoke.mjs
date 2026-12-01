@@ -22,7 +22,7 @@ await client.connect(
 
 const { tools } = await client.listTools();
 const names = tools.map((t) => t.name).sort();
-assert.equal(names.length, 31, `expected 31 tools, got ${names.length}`);
+assert.equal(names.length, 53, `expected 53 tools, got ${names.length}`);
 assert.ok(names.includes("hollow_town") && names.includes("hollow_whats_new"), "the tool list is missing a tool");
 assert.ok(names.every((n) => n.startsWith("hollow_")), "every tool is prefixed hollow_");
 assert.ok(!names.some((n) => n.includes("register")), "register is never a tool");
@@ -37,5 +37,8 @@ assert.equal(buy.isError, true);
 const bad = await client.callTool({ name: "hollow_move", arguments: {} });
 assert.equal(bad.isError, true, "a missing argument is a readable tool error");
 
+const plot = await client.callTool({ name: "hollow_plot_buy", arguments: { lot: "7", confirm_rc: 100 } });
+assert.equal(plot.isError, true, "without a key, hollow_plot_buy is refused");
+
 await client.close();
-console.error("smoke: ok (31 tools, refusals without a key, validation errors)");
+console.error("smoke: ok (53 tools, refusals without a key, validation errors)");

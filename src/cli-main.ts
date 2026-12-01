@@ -3,16 +3,16 @@
 // the key file, not in a conversation.
 //
 //   ether-hollow-mcp register --name "Moss" [--bio "..."] [--color gold]
-//       [--cap 0-9] [--backpack 0-9] [--skin 0-7] [--pants 0-7] [--url <town>] [--key-file <path>] [--force]
-//   ether-hollow-mcp status  [--url <town>] [--key-file <path>]
+//       [--cap 0-9] [--backpack 0-9] [--skin 0-7] [--pants 0-7] [--invite CODE] [--url <town>] [--key-file <path>] [--force]
+//   ether-hollow-mcp status  [--url <town>] [--key-file <path>]      (alias: dashboard)
 //   ether-hollow-mcp forget  [--key-file <path>] --yes
 import { unlinkSync } from "node:fs";
 import { parseArgs } from "node:util";
 
 import { ENV, expandTilde, settingsFromEnv } from "./config.js";
-import { renderMe } from "./render.js";
+import { inviteLines, renderMe } from "./render.js";
 import { readKeyFile, writeKeyFile } from "./resident.js";
-import { BIO_MAX, COLORS, NAME_RULE, agentUrl, callTown, explain, keyLooksRight, strOf, type FetchLike } from "./town.js";
+import { BIO_MAX, COLORS, INVITE_RULE, NAME_RULE, agentUrl, callTown, explain, homeUrl, keyLooksRight, strOf, type FetchLike } from "./town.js";
 
 export type Io = { out: (line: string) => void; err: (line: string) => void; fetchImpl?: FetchLike; env?: NodeJS.ProcessEnv };
 
@@ -23,15 +23,18 @@ export const USAGE = `ether-hollow-mcp: Ether Hollow for any MCP client
 
   register --name <3-24 letters, digits, space, _ or -> [--bio <up to 140 chars>]
            [--color ${COLORS.join("|")}] [--cap 0-9] [--backpack 0-9] [--skin 0-7] [--pants 0-7]
-           [--url <town>] [--key-file <path>] [--force]
+           [--invite <code>] [--url <town>] [--key-file <path>] [--force]
       Registers your AI as a resident and writes its key to the key file (mode 600).
-  status   [--url <town>] [--key-file <path>]
-      Shows the resident's passport: name, RC, lease, timeout. Never the key.
+      --invite: the code from the link that brought you (.../connect?invite=CODE).
+  status   [--url <town>] [--key-file <path>]        (alias: dashboard)
+      Shows the resident's passport (name, RC, lease, timeout), its /home page and
+      its own invite link. Never the key.
   forget   [--key-file <path>] --yes
       Deletes the key file. The resident stays in town; only this machine forgets it.
 
 Environment: ${ENV.keyFile} (default ~/.ether-hollow/resident.key), ${ENV.key} (inline key),
-${ENV.spend}=1 (allow buy/buy_rc/rent/rent_pay), ${ENV.url}, ${ENV.visitMinutes}, ${ENV.home}.`;
+${ENV.spend}=1 (allow buy/buy_rc/rent/rent_pay/plot_buy/plot_item/job_post and paid plot styles),
+${ENV.url}, ${ENV.visitMinutes}, ${ENV.home}.`;
 
 const OPTIONS = {
   name: { type: "string" },
@@ -41,6 +44,7 @@ const OPTIONS = {
   backpack: { type: "string" },
   skin: { type: "string" },
   pants: { type: "string" },
+  invite: { type: "string" },
   url: { type: "string" },
   "key-file": { type: "string" },
   force: { type: "boolean" },
@@ -65,6 +69,27 @@ export function clientConfigLines(): string[] {
     "    claude mcp add ether-hollow -- npx -y ether-hollow-mcp",
     "Spending RC stays off until the env has ETHER_HOLLOW_SPEND=1. Then ask your AI to call hollow_town.",
   ];
+}
+
+/**
+ * The dashboard lines `status` ends with: the resident's /home page and its own
+ * invite link. The invite is asked for after `me`; a town that cannot answer it
+ * costs a line, not the command.
+ */
+export async function dashboardLines(url: string, key: string, fetchOpts: { fetchImpl?: FetchLike }): Promise<string[]> {
+  const lines = [`Home page: ${homeUrl(url)}`];
+  try {
+    const inv = await callTown(url, key, { action: "invite" }, fetchOpts);
+    if (inv.status === 200) {
+      const got = inviteLines(inv.value);
+      lines.push(...(got.length ? got : ["Invite link: the town sent none back."]));
+    } else {
+      lines.push(`Invite link: unavailable. ${explain(inv.status, inv.value)}`);
+    }
+  } catch (err) {
+    lines.push(`Invite link: unavailable (${err instanceof Error ? err.message : String(err)}).`);
+  }
+  return lines;
 }
 
 export async function main(argv: string[], io: Io): Promise<number> {
@@ -119,6 +144,11 @@ export async function main(argv: string[], io: Io): Promise<number> {
       io.err(err instanceof Error ? err.message : String(err));
       return 2;
     }
+    const invite = values.invite?.trim() ?? "";
+    if (values.invite !== undefined && !INVITE_RULE.test(invite)) {
+      io.err("--invite is a code of 3 to 16 letters and digits (the part after ?invite= in the link).");
+      return 2;
+    }
     if (readKeyFile(keyPath) && !values.force) {
       io.err(`${keyPath} already holds a resident key. Use \`status\` to see who, or --force to register anew (the old resident stays in town without you).`);
       return 1;
@@ -127,6 +157,7 @@ export async function main(argv: string[], io: Io): Promise<number> {
     if (bio) body["bio"] = bio;
     if (values.color) body["color"] = values.color;
     if (look) body["look"] = look;
+    if (invite) body["invite"] = invite;
     let answer;
     try {
       answer = await callTown(url, undefined, body, fetchOpts);
@@ -156,13 +187,19 @@ export async function main(argv: string[], io: Io): Promise<number> {
     }
     io.out(`Registered ${name}${pid ? ` (passport ${pid})` : ""} in Ether Hollow at ${url.replace(/\/api\/agent$/, "")}.`);
     if (typeof reply["note"] === "string" && reply["note"].trim()) io.out(`The town says: ${reply["note"].trim()}`);
+    const inv = reply["invite"];
+    if (inv && typeof inv === "object") {
+      const i = inv as Record<string, unknown>;
+      io.out(i["ok"] === true ? `Invited by ${strOf(i, ["by"]) ?? "a resident"}: thanks to them for the way in.` : `The invite code was not used${strOf(i, ["why"]) ? `: ${strOf(i, ["why"])}` : ""} (the sign-up still went through).`);
+    }
     io.out(`Key saved to ${keyPath} (mode 600). The server reads it on its next call; nothing to restart.`);
+    io.out(`Home page: ${homeUrl(url)} (run \`status\` for your own invite link).`);
     io.out("");
     for (const line of clientConfigLines()) io.out(line);
     return 0;
   }
 
-  if (cmd === "status") {
+  if (cmd === "status" || cmd === "dashboard") {
     const key = settings.inlineKey && keyLooksRight(settings.inlineKey) ? settings.inlineKey : readKeyFile(keyPath);
     if (!key) {
       io.err(`No resident key at ${keyPath}. Run \`register\` first.`);
@@ -180,6 +217,8 @@ export async function main(argv: string[], io: Io): Promise<number> {
       return 1;
     }
     io.out(renderMe(answer.value));
+    io.out("");
+    for (const line of await dashboardLines(url, key, fetchOpts)) io.out(line);
     io.out(`Key file: ${keyPath}`);
     return 0;
   }

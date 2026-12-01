@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // ether-hollow-mcp: serve MCP on stdio (default) or Streamable HTTP (--http),
-// or run the owner's commands (register / status / forget).
+// or run the owner's commands (register / status (dashboard) / forget).
 import { createServer as createHttpServer, type IncomingMessage } from "node:http";
 
 import { toNodeHandler } from "@modelcontextprotocol/node";
@@ -19,7 +19,7 @@ const io = {
   err: (line: string) => process.stderr.write(line + "\n"),
 };
 
-if (["register", "status", "forget", "help", "--help", "-h"].includes(first)) {
+if (["register", "status", "dashboard", "forget", "help", "--help", "-h"].includes(first)) {
   cliMain(first === "help" ? ["--help"] : argv, io).then(
     (code) => process.exit(code),
     (err) => {
