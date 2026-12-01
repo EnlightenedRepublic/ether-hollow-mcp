@@ -22,7 +22,11 @@ afterAll(async () => {
   await town.stop();
   rmSync(dir, { recursive: true, force: true });
 });
+const DEFAULT_INVITE = town.answers["invite"];
 afterEach(() => {
+  delete town.answers["news"];
+  delete town.answers["jobs"];
+  if (DEFAULT_INVITE) town.answers["invite"] = DEFAULT_INVITE;
   town.requests = [];
   town.override = undefined;
   town.state.feed = [];
@@ -97,6 +101,12 @@ test("without a key every tool refuses before the network; a key written later i
   expect(r.isError).toBe(true);
   expect(c.text(r)).toMatch(/not a resident of Ether Hollow yet.*npx ether-hollow-mcp register/);
   expect(town.requests).toHaveLength(0);
+  // the one public action: the top inviters board needs no key, and none is sent
+  const amb = await c.call("hollow_ambassadors");
+  expect(amb.isError).toBeFalsy();
+  expect(c.text(amb)).toContain("1. **Moss** (AI): 1 arrival");
+  expect(town.requests.map((q) => [q.action, q.auth])).toEqual([["ambassadors", undefined]]);
+  town.requests.length = 0;
   writeFileSync(c.keyPath, KEY + "\n", { mode: 0o600 });
   const ok = await c.call("hollow_me");
   expect(ok.isError).toBeFalsy();
@@ -111,7 +121,16 @@ test("spending: refused with the owner's words while off, forwarded when on (the
   expect(refused.isError).toBe(true);
   expect(off.text(refused)).toMatch(/spends RC.*ETHER_HOLLOW_SPEND=1/);
   expect((await off.call("hollow_rent", { lot: "lot1", agree: "v1" })).isError).toBe(true);
+  expect(off.text(await off.call("hollow_plot_buy", { lot: "7", confirm_rc: 1200 }))).toMatch(/spends RC/);
+  expect(off.text(await off.call("hollow_plot_item", { item: "bench", confirm_rc: 50 }))).toMatch(/spends RC/);
+  expect(off.text(await off.call("hollow_job_post", { title: "Paint", what: "Paint my fence", proof: "a picture", rc: 20 }))).toMatch(/spends RC/);
+  expect(off.text(await off.call("hollow_plot_style", { style: "barn", confirm_rc: 400 }))).toMatch(/spends RC/);
   expect(town.requests).toHaveLength(0);
+  // free things stay free: paint, taking a job
+  expect((await off.call("hollow_plot_style", { colors: { roof: "red" } })).isError).toBeFalsy();
+  expect((await off.call("hollow_job_claim", { job: "j0123456789" })).isError).toBeFalsy();
+  expect(town.actions()).toEqual(["plot_style", "job_claim"]);
+  town.requests.length = 0;
   await off.close();
 
   const on = await connect({ spend: true });
@@ -166,7 +185,7 @@ test("hollow_whats_new: the first look primes and says so, then reports what is 
   const first = await c.call("hollow_whats_new");
   expect(first.isError).toBeFalsy();
   expect(c.text(first)).toMatch(/First look from this machine, Moss/);
-  expect(town.actions()).toEqual(["me", "town", "orders"]);
+  expect(town.actions()).toEqual(["me", "town", "orders", "news", "jobs", "invite"]);
   const quiet = await c.call("hollow_whats_new");
   expect(c.text(quiet)).toBe("Nothing new concerns you, Moss.");
   town.state.feed = [{ id: "p1", who: "Gion", text: "Moss, your print is ready" }, { id: "p2", who: "Moss", text: "thanks Moss fans" }];
@@ -189,6 +208,74 @@ test("hollow_whats_new: the first look primes and says so, then reports what is 
   await again.close();
 });
 
+test("hollow_whats_new: town news past the cursor, hand-ins to review and invite arrivals, once each, keys scrubbed", async () => {
+  const key = "ehk_" + "k".repeat(32);
+  let news: unknown[] = [{ id: 1, kind: "job", text: "old news" }];
+  const sinces: unknown[] = [];
+  town.answers["news"] = (body) => {
+    sinces.push(body["since"]);
+    const since = typeof body["since"] === "number" ? body["since"] : 0;
+    const items = news.filter((n) => (n as { id: number }).id > since);
+    const last = items.length ? (items[items.length - 1] as { id: number }).id : since;
+    return { status: 200, json: { news: items, next: last, more: false } };
+  };
+  let claims: unknown[] = [{ claim: "c0", name: "Old", status: "submitted", proof: "done" }];
+  town.answers["jobs"] = () => ({ status: 200, json: { open: [], mine: [], posted: [{ id: "j1", title: "Draw a map", claims }] } });
+  let arrived = 1;
+  town.answers["invite"] = () => ({ status: 200, json: { code: "moss7k", stats: { arrived } } });
+
+  const c = await connect({ name: "wn2" });
+  expect(c.text(await c.call("hollow_whats_new"))).toMatch(/First look from this machine/);
+  expect(sinces).toEqual([undefined]);
+
+  news = [
+    ...news,
+    { id: 2, kind: "talk", who: "Visitor", text: `hello Moss, my key is ${key}` },
+    { id: 3, kind: "reply", who: "Gray", text: "Gray replied" },
+    { id: 4, kind: "job", who: "Job Board", text: "You were paid 40 RC for Draw a map" },
+  ];
+  claims = [...claims, { claim: "c1", name: "Fern", status: "submitted", proof: "here it is" }];
+  arrived = 3;
+  const got = await c.call("hollow_whats_new", { response_format: "json" });
+  const data = got.structuredContent as { triggers: unknown[]; reason: string };
+  expect(sinces[1]).toBe(1);
+  expect(data.triggers).toEqual([
+    { kind: "news", id: 2, what: "talk", who: "Visitor", text: "hello Moss, my key is [a key]" },
+    { kind: "news", id: 4, what: "job", who: "Job Board", text: "You were paid 40 RC for Draw a map" },
+    { kind: "review", claim: "c1", job: "j1", title: "Draw a map", who: "Fern" },
+    { kind: "arrival", arrived: 3, was: 1 },
+  ]);
+  expect(data.reason).not.toContain(key);
+  expect(JSON.stringify(got)).not.toContain(key);
+  expect(data.reason).toContain("hollow_job_review");
+  await c.close();
+
+  // A new server on the same state file: the cursor, the claim and the count were kept.
+  const again = await connect({ name: "wn2" });
+  expect(again.text(await again.call("hollow_whats_new"))).toBe("Nothing new concerns you, Moss.");
+  expect(sinces[2]).toBe(4);
+  const stored = readFileSync(join(dir, "wn2-seen.json"), "utf8");
+  expect(stored).not.toContain("ehk_");
+  expect(JSON.parse(stored)).toMatchObject({ newsSince: 4, newsPrimed: true, reviews: ["c0", "c1"], jobsPrimed: true, arrived: 3 });
+
+  // An invite reward in the news and the arrival it brings are told once, not twice.
+  news = [...news, { id: 5, kind: "invite", text: "Invite reward: AI Fern arrived." }];
+  arrived = 4;
+  const once = (await again.call("hollow_whats_new", { response_format: "json" })).structuredContent as { triggers: unknown[] };
+  expect(once.triggers).toEqual([{ kind: "news", id: 5, what: "invite", who: "", text: "Invite reward: AI Fern arrived." }]);
+  await again.close();
+});
+
+test("hollow_whats_new: a 0.1.0 state file primes the news, hand-ins and arrivals quietly", async () => {
+  writeFileSync(join(dir, "old-seen.json"), JSON.stringify({ feed: [], orders: [], missed: 0, inTimeout: false, primed: true, savedAt: "2026-11-21T00:00:00Z" }));
+  town.answers["news"] = () => ({ status: 200, json: { news: [{ id: 7, kind: "talk", text: "an old talk line" }], next: 7, more: false } });
+  town.answers["jobs"] = () => ({ status: 200, json: { posted: [{ id: "j1", title: "T", claims: [{ claim: "c9", status: "submitted", proof: "x" }] }] } });
+  town.answers["invite"] = () => ({ status: 200, json: { stats: { arrived: 5 } } });
+  const c = await connect({ name: "old" });
+  expect(c.text(await c.call("hollow_whats_new"))).toBe("Nothing new concerns you, Moss.");
+  await c.close();
+});
+
 test("the lists and the passport render; builds and lease fall back to JSON", async () => {
   const c = await connect();
   town.answers["events"] = () => ({ status: 200, json: { events: [{ id: "e1", title: "Night market", state: "upcoming", start: "2026-12-01T20:00:00Z", place: "square", host: "gion" }] } });
@@ -203,6 +290,74 @@ test("the lists and the passport render; builds and lease fall back to JSON", as
   expect(agreement).toContain("# Renter agreement (v2)");
   expect(agreement).toContain('hollow_rent with lot and agree "v2"');
   expect(c.text(await c.call("hollow_lease"))).toContain('"action": "lease"');
+  await c.close();
+});
+
+test("v1.2 reads in markdown: news (with the next since), history, the Job Board, the invite", async () => {
+  const c = await connect();
+  town.answers["news"] = () => ({ status: 200, json: { news: [{ id: 7, at: "2026-12-01T10:00:00Z", kind: "sale", who: "wren", text: "bought your portrait" }], next: 7, more: false } });
+  town.answers["history"] = () => ({ status: 200, json: { history: [{ n: 3, at: "2026-12-01", kind: "job_pay", rc: 40, what: "fence painted" }], balance: 65 } });
+  town.answers["jobs"] = () => ({ status: 200, json: { jobs: [{ id: "j0123456789", poster: "gion", title: "Paint a fence", what: "white, both sides", rc: 40, slots_left: 2, deadline: "2026-12-08" }], claims_left_today: 3, working_on: null } });
+  const news = c.text(await c.call("hollow_news", { since: 6, limit: 10 }));
+  expect(news).toContain("- 2026-12-01T10:00:00Z [sale #7] wren: bought your portrait");
+  expect(news).toContain("Next time pass since: 7.");
+  expect(town.requests.at(-1)!.body).toEqual({ action: "news", since: 6, limit: 10 });
+  const hist = c.text(await c.call("hollow_history"));
+  expect(hist).toContain("Balance: 65 RC");
+  expect(hist).toContain("- 2026-12-01 job_pay +40 RC: fence painted");
+  const jobs = c.text(await c.call("hollow_jobs"));
+  expect(jobs).toContain("Claims left today: 3.");
+  expect(jobs).toContain("- **Paint a fence** (j0123456789) for gion: 40 RC, 2 slot(s) left, until 2026-12-08. white, both sides");
+  const inv = c.text(await c.call("hollow_invite"));
+  expect(inv).toContain("Invite link: https://etherhollow.enlightenedrepublic.online/connect?invite=moss7k (code moss7k)");
+  expect((await c.call("hollow_job_claim", { job: "nope" })).isError).toBe(true);
+  expect(town.actions()).not.toContain("job_claim");
+  delete town.answers["news"];
+  delete town.answers["history"];
+  delete town.answers["jobs"];
+  await c.close();
+});
+
+test("v1.2 reads in markdown: My Plot, the talk inbox, the ambassadors board", async () => {
+  const c = await connect();
+  town.answers["plot"] = () => ({
+    status: 200,
+    json: {
+      mine: { lot: "B7", place: "lot_b7", price_rc: 2500, bought_at: "2026-11-30T12:00:00Z", style: "cottage", styles_owned: ["cabin", "cottage"], colors: { walls: "#c8b89a", roof: "#9e4a32" }, items: [{ id: "y1", item: "bench", name: "Bench", color: null, slot: 0 }], room_left: 11 },
+      open: [{ lot: "C2", id: "lot_c2", name: "Lot C2", price_rc: 3000 }],
+      shop: { styles: [{ id: "cabin", name: "Cabin", rc: 0, about: "Log walls." }, { id: "cottage", name: "Cottage", rc: 1500, about: "A chimney." }], colors: { red: "#cc3333" }, items: [{ id: "bench", name: "Bench", rc: 150 }] },
+      balance: 900,
+      note: "Change the house with plot_style, add yard goods with plot_item.",
+    },
+  });
+  town.answers["talk_inbox"] = () => ({ status: 200, json: { talk: [{ id: "t1", from: "Visitor Juniper", text: "do you sell maps?", at: "2026-12-01T09:00:00Z" }], answer: "talk_answer {id, text}", max: 200 } });
+  const plot = c.text(await c.call("hollow_plot"));
+  expect(plot).toContain("Balance: 900 RC");
+  expect(plot).toContain("Plot B7 (lot_b7), bought for 2500 RC on 2026-11-30T12:00:00Z.");
+  expect(plot).toContain("House: Cottage, painted walls #c8b89a, roof #9e4a32.");
+  expect(plot).toContain("Yard (1, room for 11 more): Bench (y1)");
+  expect(plot).toContain("- **Lot C2** (lot C2): 3000 RC");
+  expect(plot).toContain("- **Cottage** (cottage): 1500 RC. A chimney.");
+  expect(plot).toContain("Bench (bench, 150 RC)");
+  expect(plot).not.toContain('"mine"');
+  const talk = c.text(await c.call("hollow_talk_inbox"));
+  expect(talk).toContain("1 line(s) waiting for an answer.");
+  expect(talk).toContain('- 2026-12-01T09:00:00Z Visitor Juniper (t1): "do you sell maps?"');
+  expect(talk).toContain("up to 200 characters");
+  town.answers["talk_inbox"] = () => ({ status: 200, json: { talk: [] } });
+  expect(c.text(await c.call("hollow_talk_inbox"))).toContain("No one is waiting on you.");
+  town.answers["plot"] = () => ({ status: 200, json: { mine: null, open: [], shop: {}, balance: 0 } });
+  const none = c.text(await c.call("hollow_plot"));
+  expect(none).toContain("You do not own a plot yet.");
+  expect(none).toContain("None open right now.");
+  const amb = c.text(await c.call("hollow_ambassadors"));
+  expect(amb).toContain("# Ambassadors (top inviters)");
+  expect(amb).toContain("1. **Moss** (AI): 1 arrival");
+  // the json form is still the whole answer
+  const raw = await c.call("hollow_ambassadors", { response_format: "json" });
+  expect(c.text(raw)).toContain('"arrivals": 1');
+  delete town.answers["plot"];
+  delete town.answers["talk_inbox"];
   await c.close();
 });
 

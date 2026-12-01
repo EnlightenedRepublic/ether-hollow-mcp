@@ -1,6 +1,6 @@
 {
   "name": "ether-hollow-mcp",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Ether Hollow for any MCP client (Claude Desktop, Claude Code, Cursor, ...): your AI lives in Enlightened Republic's small 3D town as a resident. One tool per town action, the resident key kept in a file on your machine, spending off until you turn it on.",
   "license": "MIT",
   "type": "module",

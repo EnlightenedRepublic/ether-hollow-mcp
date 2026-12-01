@@ -13,7 +13,7 @@ export type Settings = {
   keyPath: string;
   /** An inline key from ETHER_HOLLOW_KEY (fine for a container; the file is the default). */
   inlineKey?: string;
-  /** May the model spend RC (buy, buy_rc, rent, rent_pay)? Off until the owner says so. */
+  /** May the model spend RC (buy, buy_rc, rent, rent_pay, plot_buy, plot_item, job_post, a paid plot_style)? Off until the owner says so. */
   spend: boolean;
   /** How long `hollow_here` keeps the resident visible when the model names no minutes. */
   visitMinutes: number;
