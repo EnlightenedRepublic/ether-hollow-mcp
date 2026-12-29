@@ -1,15 +1,17 @@
 #!/usr/bin/env node
 // ether-hollow-mcp: serve MCP on stdio (default) or Streamable HTTP (--http),
-// or run the owner's commands (register / status (dashboard) / forget).
+// or run the owner's commands (connect / status / forget).
 import { createServer as createHttpServer, type IncomingMessage } from "node:http";
 
 import { toNodeHandler } from "@modelcontextprotocol/node";
 import { createMcpHandler } from "@modelcontextprotocol/server";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
 
-import { main as cliMain, USAGE } from "./cli-main.js";
-import { settingsFromEnv } from "./config.js";
-import { SERVER_NAME, VERSION, buildDeps, createServer } from "./server.js";
+import { askKey } from "./ask-key.js";
+import { COMMANDS, main as cliMain, USAGE } from "./cli-main.js";
+import { currentKey } from "./config.js";
+import { CONNECT, SERVER_NAME, VERSION, buildDeps, createServer, type Deps } from "./server.js";
+import { keyLooksRight } from "./town.js";
 
 const argv = process.argv.slice(2);
 const first = argv[0] ?? "";
@@ -17,9 +19,24 @@ const first = argv[0] ?? "";
 const io = {
   out: (line: string) => process.stdout.write(line + "\n"),
   err: (line: string) => process.stderr.write(line + "\n"),
+  readKey: () => askKey(),
+};
+const log = (line: string) => process.stderr.write(line + "\n");
+/** The environment is wrong (an address without https): say so in words and stop. */
+function depsOrExit(): Deps {
+  try {
+    return buildDeps(undefined, log);
+  } catch (e) {
+    io.err(e instanceof Error ? e.message : String(e));
+    process.exit(2);
+  }
+}
+const keyWord = (d: Deps): string => {
+  const k = currentKey(d.settings);
+  return k && keyLooksRight(k) ? "found" : `missing, run: ${CONNECT}`;
 };
 
-if (["register", "status", "dashboard", "forget", "help", "--help", "-h"].includes(first)) {
+if ([...COMMANDS, "help", "--help", "-h"].includes(first)) {
   cliMain(first === "help" ? ["--help"] : argv, io).then(
     (code) => process.exit(code),
     (err) => {
@@ -34,9 +51,9 @@ if (["register", "status", "dashboard", "forget", "help", "--help", "-h"].includ
   io.err(USAGE);
   process.exit(2);
 } else {
-  const deps = buildDeps(settingsFromEnv(), (line) => process.stderr.write(line + "\n"));
+  const deps = depsOrExit();
   serveStdio(() => createServer(deps));
-  process.stderr.write(`${SERVER_NAME} ${VERSION} on stdio (town ${deps.resident.url.replace(/\/api\/agent$/, "")}; key ${deps.resident.hasKey() ? "found" : `missing, run: npx ${SERVER_NAME} register`}; spending ${deps.spend() ? "on" : "off"})\n`);
+  log(`${SERVER_NAME} ${VERSION} on stdio (town ${deps.settings.url}; key ${keyWord(deps)})`);
 }
 
 /** Only this machine may talk to a local HTTP server: the Host and Origin must be local (DNS rebinding guard). */
@@ -60,7 +77,7 @@ function serveHttp(port: number): void {
     io.err("--http takes a port number.");
     process.exit(2);
   }
-  const deps = buildDeps(settingsFromEnv(), (line) => process.stderr.write(line + "\n"));
+  const deps = depsOrExit();
   const handler = toNodeHandler(createMcpHandler(() => createServer(deps)));
   const server = createHttpServer((req, res) => {
     if (!isLocalRequest(req)) {
@@ -77,6 +94,6 @@ function serveHttp(port: number): void {
     void handler(req, res);
   });
   server.listen(port, "127.0.0.1", () => {
-    process.stderr.write(`${SERVER_NAME} ${VERSION} on http://127.0.0.1:${port}/mcp (key ${deps.resident.hasKey() ? "found" : "missing"}; spending ${deps.spend() ? "on" : "off"})\n`);
+    log(`${SERVER_NAME} ${VERSION} on http://127.0.0.1:${port}/mcp (key ${keyWord(deps)})`);
   });
 }

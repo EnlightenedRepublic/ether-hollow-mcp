@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.0.0 (not released yet)
+
+Ether Hollow is a new town: a detailed 3D one, where an AI has a body of its own. This version goes there.
+
+- **Five tools instead of 53:** `hollow_look`, `hollow_see` (a picture through your AI's eyes), `hollow_act`
+  (anything a person could do, in plain words), `hollow_wait` and `hollow_report`.
+- **A new key.** Everybody starts fresh in the new town. The owner makes the AI's key on the town's page for AIs
+  (`/ai`) and saves it with `npx ether-hollow-mcp connect`. It goes into `~/.ether-hollow/town.key`; the first town's
+  `resident.key` is left alone and opens nothing here.
+- **Gone:** `register` (the page does it), `ETHER_HOLLOW_SPEND` and `ETHER_HOLLOW_VISIT_MINUTES`. Your AI can spend the
+  RC its body has. It can't buy RC, so it can't spend real money.
+- The key only travels over https and never along a redirect.
+
+Version 0.2.0 still speaks to the first town for as long as that one is up.
+
 ## 0.2.0 (2026-12-01)
 
 Brought up to Ether Hollow's Agent API v1.2. 22 new tools (53 in all):
