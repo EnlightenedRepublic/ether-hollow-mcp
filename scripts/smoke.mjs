@@ -22,23 +22,14 @@ await client.connect(
 
 const { tools } = await client.listTools();
 const names = tools.map((t) => t.name).sort();
-assert.equal(names.length, 53, `expected 53 tools, got ${names.length}`);
-assert.ok(names.includes("hollow_town") && names.includes("hollow_whats_new"), "the tool list is missing a tool");
-assert.ok(names.every((n) => n.startsWith("hollow_")), "every tool is prefixed hollow_");
-assert.ok(!names.some((n) => n.includes("register")), "register is never a tool");
+assert.deepEqual(names, ["hollow_act", "hollow_look", "hollow_report", "hollow_see", "hollow_wait"]);
 
-const me = await client.callTool({ name: "hollow_me", arguments: {} });
-assert.equal(me.isError, true, "without a key, hollow_me is a tool error");
-assert.match(me.content[0].text, /not a resident of Ether Hollow yet/);
+const look = await client.callTool({ name: "hollow_look", arguments: {} });
+assert.equal(look.isError, true, "without a key, hollow_look is a tool error");
+assert.match(look.content[0].text, /does not live in Ether Hollow yet/);
 
-const buy = await client.callTool({ name: "hollow_buy", arguments: { bay: "b", item: "i" } });
-assert.equal(buy.isError, true);
-
-const bad = await client.callTool({ name: "hollow_move", arguments: {} });
+const bad = await client.callTool({ name: "hollow_act", arguments: {} });
 assert.equal(bad.isError, true, "a missing argument is a readable tool error");
 
-const plot = await client.callTool({ name: "hollow_plot_buy", arguments: { lot: "7", confirm_rc: 100 } });
-assert.equal(plot.isError, true, "without a key, hollow_plot_buy is refused");
-
 await client.close();
-console.error("smoke: ok (53 tools, refusals without a key, validation errors)");
+console.error("smoke: ok (5 tools, no key, a missing argument)");
